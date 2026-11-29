@@ -15,6 +15,20 @@ import i18n
 from period import TIME_RANGES, format_period_label
 
 SEARCH_PAGE_SIZE = 50
+WEB_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "manifest-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 # GitHub linguist colors for the languages that show up on Trending most often.
 LANGUAGE_COLORS = {
@@ -110,6 +124,21 @@ def create_app() -> Flask:
         )
     i18n.register(app)
     api.register(app)
+
+    @app.after_request
+    def add_security_headers(response):
+        is_api_or_feed = request.path.startswith("/api") or request.path == "/feed.xml"
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            API_CSP if is_api_or_feed else WEB_CSP,
+        )
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        return response
+
     app.jinja_env.filters["compact"] = compact_number
     app.jinja_env.globals["lang_color"] = lang_color
     app.jinja_env.globals["scope_label"] = scope_label

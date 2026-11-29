@@ -94,6 +94,16 @@ class PublicApiTests(unittest.TestCase):
         )
         self.assertIn("Access-Control-Allow-Origin", response.headers)
         self.assertEqual(response.headers["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(
+            response.headers.get("Referrer-Policy"),
+            "strict-origin-when-cross-origin",
+        )
+        self.assertIn(
+            "default-src 'none'",
+            response.headers.get("Content-Security-Policy") or "",
+        )
 
     def test_snapshot_includes_name_description_url(self):
         response = self.client.get("/api/v1/snapshots/weekly/2026-W33")
