@@ -164,6 +164,21 @@ class PublicApiTests(unittest.TestCase):
         self.assertIn("请帮我设计一套视频生成 harness", prompts[0]["prompt"])
         self.assertIn("{TOPIC}", prompts[3]["prompt"])
 
+    def test_default_limit_100_and_max_limit_validation_cap(self):
+        repos_default = self.client.get("/api/v1/repos").get_json()
+        self.assertEqual(repos_default["limit"], 100)
+        search_default = self.client.get("/api/v1/search?q=models").get_json()
+        self.assertEqual(search_default["limit"], 100)
+
+        max_ok = self.client.get("/api/v1/repos?limit=1000")
+        self.assertEqual(max_ok.status_code, 200)
+        self.assertEqual(max_ok.get_json()["limit"], 1000)
+
+        for bad_limit in ("0", "-5", "1001", "5000", "abc"):
+            resp = self.client.get(f"/api/v1/repos?limit={bad_limit}")
+            self.assertEqual(resp.status_code, 400, bad_limit)
+            self.assertFalse(resp.get_json()["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ import i18n
 from period import TIME_RANGES
 
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://ghstar.banez.de").rstrip("/")
-DEFAULT_LIMIT = 1000
+DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
 
 api_bp = Blueprint("api", __name__)
@@ -60,7 +60,9 @@ def _parse_limit(default: int = DEFAULT_LIMIT) -> int | tuple:
         value = int(raw)
     except (TypeError, ValueError):
         return _error("limit must be an integer")
-    return max(1, min(value, MAX_LIMIT))
+    if value < 1 or value > MAX_LIMIT:
+        return _error(f"limit must be between 1 and {MAX_LIMIT}")
+    return value
 
 
 def _parse_offset() -> int | tuple:
