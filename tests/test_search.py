@@ -97,6 +97,43 @@ class GlobalSearchTests(_SeededDb):
         suggestions = [item["name"] for item in db.suggest_repos("revers-enginering-anythin")]
         self.assertIn("someone/reverse-engineering-anything", suggestions)
 
+    def test_suggest_repos_uses_ttl_cache_and_refreshes_after_expiry(self):
+        db.clear_suggest_cache()
+        now = [100.0]
+
+        def clock():
+            return now[0]
+        conn_calls = [0]
+        real_get_conn = db.get_conn
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def counting_conn():
+            conn_calls[0] += 1
+            with real_get_conn() as conn:
+                yield conn
+
+        db.get_conn = counting_conn
+        try:
+            first = db.suggest_repos("revers-enginering-anythin", _clock=clock)
+            self.assertEqual(conn_calls[0], 1)
+            self.assertEqual(first[0]["name"], "someone/reverse-engineering-anything")
+
+            # Within TTL: zero additional SQLite queries!
+            now[0] += 60.0
+            second = db.suggest_repos("videocrafte", _clock=clock)
+            self.assertEqual(conn_calls[0], 1)
+            self.assertEqual(second[0]["name"], "z/VideoCrafter")
+
+            # Past TTL: cache refreshes cleanly.
+            now[0] += db.SUGGEST_CACHE_TTL_SECONDS + 1.0
+            third = db.suggest_repos("videocrafte", _clock=clock)
+            self.assertEqual(conn_calls[0], 2)
+            self.assertEqual(third[0]["name"], "z/VideoCrafter")
+        finally:
+            db.get_conn = real_get_conn
+
     def test_last_seen_is_chronological_across_ranges(self):
         # "2026-W33" sorts after "2026-08-20" as a string but is older.
         history = db.get_repo_history("someone/reverse-engineering-anything")

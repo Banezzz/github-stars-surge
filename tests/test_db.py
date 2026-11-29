@@ -227,6 +227,15 @@ class LanguageBoardTests(unittest.TestCase):
         with db.get_conn() as check:
             self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_get_conn_configures_wal_synchronous_and_busy_timeout(self):
+        with db.get_conn() as conn:
+            journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            synchronous = conn.execute("PRAGMA synchronous").fetchone()[0]
+            busy_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        self.assertEqual(str(journal).lower(), "wal")
+        self.assertEqual(int(synchronous), 1)
+        self.assertEqual(int(busy_timeout), 10000)
+
 
 if __name__ == "__main__":
     unittest.main()

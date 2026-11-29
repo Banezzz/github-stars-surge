@@ -3,6 +3,8 @@
 import difflib
 import re
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -32,12 +34,23 @@ def as_repo_cards(items: list[dict]) -> list[dict]:
 
 
 DB_PATH = Path(__file__).parent / "trending_history.db"
+SUGGEST_CACHE_TTL_SECONDS = 180.0
+_SUGGEST_CACHE_MAX = 8
+_SUGGEST_CACHE_LOCK = threading.Lock()
+_SUGGEST_CACHE: dict[str, tuple[float, dict[str, dict]]] = {}
+
+
+def clear_suggest_cache() -> None:
+    """Clear the in-memory suggest_repos() TTL cache."""
+    with _SUGGEST_CACHE_LOCK:
+        _SUGGEST_CACHE.clear()
 
 
 def configure(db_path: Path | str) -> None:
     """Override the default database path (used by tests and env config)."""
     global DB_PATH
     DB_PATH = Path(db_path)
+    clear_suggest_cache()
 
 
 @contextmanager
@@ -45,6 +58,8 @@ def get_conn():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=10000")
     conn.execute("PRAGMA foreign_keys=ON")
     try:
         yield conn
@@ -400,6 +415,7 @@ def save_snapshot(
             )
             stored.append(item)
 
+    clear_suggest_cache()
     return {
         "id": snapshot_id,
         "time_range": time_range,
@@ -1139,11 +1155,14 @@ def _sort_items(scored: list[tuple[int, dict]], sort: str) -> None:
     # peak_stars: candidates already arrive in that order.
 
 
-def suggest_repos(query: str, limit: int = 5) -> list[dict]:
-    """Close spellings of repo names for a query that found nothing."""
-    query_compact = _compact(query)
-    if len(query_compact) < 3:
-        return []
+def _suggest_candidates(*, clock=time.monotonic) -> dict[str, dict]:
+    cache_key = str(DB_PATH)
+    now = clock()
+    with _SUGGEST_CACHE_LOCK:
+        cached = _SUGGEST_CACHE.get(cache_key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+
     with get_conn() as conn:
         rows = conn.execute(
             """
@@ -1159,8 +1178,22 @@ def suggest_repos(query: str, limit: int = 5) -> list[dict]:
         current = by_key.get(key)
         if current is None or (row["peak_stars"] or 0) > (current["peak_stars"] or 0):
             by_key[key] = {"name": row["name"], "peak_stars": row["peak_stars"]}
+
+    with _SUGGEST_CACHE_LOCK:
+        if cache_key not in _SUGGEST_CACHE and len(_SUGGEST_CACHE) >= _SUGGEST_CACHE_MAX:
+            _SUGGEST_CACHE.pop(next(iter(_SUGGEST_CACHE)))
+        _SUGGEST_CACHE[cache_key] = (clock() + SUGGEST_CACHE_TTL_SECONDS, by_key)
+    return by_key
+
+
+def suggest_repos(query: str, limit: int = 5, *, _clock=time.monotonic) -> list[dict]:
+    """Close spellings of repo names for a query that found nothing."""
+    query_compact = _compact(query)
+    if len(query_compact) < 3:
+        return []
+    by_key = _suggest_candidates(clock=_clock)
     matches = difflib.get_close_matches(query_compact, list(by_key), n=limit, cutoff=0.7)
-    return [by_key[key] for key in matches]
+    return [dict(by_key[key]) for key in matches]
 
 
 def appearance_counts(names: list[str], time_range: str | None = None) -> dict[str, int]:
