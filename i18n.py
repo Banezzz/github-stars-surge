@@ -586,12 +586,17 @@ def register(app) -> None:
 
     @app.after_request
     def persist_lang(response):
-        if not request.path.startswith("/api"):
+        if request.path.startswith("/api") or request.path == "/feed.xml":
+            return response
+        requested = normalize_lang(request.args.get("lang"))
+        if requested and normalize_lang(request.cookies.get(COOKIE)) != requested:
             response.set_cookie(
                 COOKIE,
-                current_lang(),
+                requested,
                 max_age=COOKIE_MAX_AGE,
                 path="/",
+                httponly=True,
+                secure=request.is_secure,
                 samesite="Lax",
             )
         return response

@@ -101,11 +101,35 @@ class WebViewerTests(unittest.TestCase):
         self.assertIn('href="/docs?lang=zh"', body)
 
     def test_language_cookie_persists(self):
+        # Anonymous requests without ?lang= must not emit Set-Cookie.
+        anon = self.client.get("/")
+        self.assertEqual(anon.status_code, 200)
+        self.assertNotIn("Set-Cookie", anon.headers)
+
+        # Explicit ?lang=zh sets the cookie once; subsequent requests reuse it without Set-Cookie churn.
         first = self.client.get("/?lang=zh")
         self.assertEqual(first.status_code, 200)
+        self.assertIn("lang=zh", first.headers.get("Set-Cookie") or "")
         later = self.client.get("/")
+        self.assertNotIn("Set-Cookie", later.headers)
         self.assertIn("报告", later.get_data(as_text=True))
         self.assertIn("A demo repo", later.get_data(as_text=True))
+
+    def test_security_headers_present_on_web_responses(self):
+        for path in ("/?range=weekly", "/docs", "/search", "/repo/owner/demo"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(
+                response.headers.get("Referrer-Policy"),
+                "strict-origin-when-cross-origin",
+            )
+            csp = response.headers.get("Content-Security-Policy") or ""
+            self.assertIn("default-src 'self'", csp)
+            self.assertIn("script-src 'self' 'unsafe-inline'", csp)
+            self.assertIn("style-src 'self' 'unsafe-inline'", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
 
 
 if __name__ == "__main__":
